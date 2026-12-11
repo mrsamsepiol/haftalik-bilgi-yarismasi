@@ -34,6 +34,12 @@ Deno.serve(async(req:Request)=>{
     if(pe){await db.auth.admin.deleteUser(u.user.id);return reply({error:'Profil oluşturulamadı.'},400)}
     return reply({success:true});
   }
+  if(action==='delete'){
+    const id=String(data.id||''); const {data:p}=await db.from('profiles').select('role').eq('id',id).maybeSingle();
+    if(p?.role!=='student') return reply({error:'Öğrenci bulunamadı.'},404);
+    const {error}=await db.auth.admin.deleteUser(id); if(error) return reply({error:'Hesap silinemedi.'},400);
+    return reply({success:true});
+  }
   if(action==='reset'){
     const password=String(data.password||''),id=String(data.id||''); if(password.length<8) return reply({error:'Şifre en az 8 karakter olmalı.'},400);
     const {data:p}=await db.from('profiles').select('role').eq('id',id).maybeSingle();

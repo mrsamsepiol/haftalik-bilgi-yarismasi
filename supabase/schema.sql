@@ -43,3 +43,6 @@ grant execute on function public.get_quiz_questions(bigint),public.submit_quiz(b
 revoke select on public.submissions from authenticated;
 grant select (quiz_id,user_id) on public.submissions to authenticated;
 revoke execute on function public.is_admin() from anon;
+
+create function public.get_admin_results(qid bigint) returns table(username text,class_name text,score int,total int,submitted_at timestamptz) language sql stable security definer set search_path=public as $$ select p.username,p.class_name,s.score,s.total,s.created_at from submissions s join profiles p on p.id=s.user_id where s.quiz_id=qid and public.is_admin() order by s.score desc,s.created_at asc $$;
+revoke all on function public.get_admin_results(bigint) from public,anon; grant execute on function public.get_admin_results(bigint) to authenticated;
