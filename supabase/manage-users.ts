@@ -2,42 +2,55 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS','Content-Type':'application/json'};
 const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});
 const norm=(s:string)=>s.trim().toLocaleLowerCase('tr-TR');
-async function emailFor(username:string){if(/^[a-z0-9_.-]{3,30}$/.test(username))return `${username}@quiz.invalid`;const data=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(username));const hex=Array.from(new Uint8Array(data),b=>b.toString(16).padStart(2,'0')).join('');return `${hex}@quiz.invalid`;}
+const valid=(s:string)=>/^[\p{L}\p{M}\p{N}_. -]{3,30}$/u.test(s);
+async function emailFor(username:string){if(/^[a-z0-9_.-]{3,30}$/.test(username))return `${username}@quiz.invalid`;const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(username));return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')+'@quiz.invalid'}
 Deno.serve(async(req:Request)=>{
- if(req.method==='OPTIONS') return new Response(null,{headers:cors});
- if(req.method!=='POST') return reply({error:'Yöntem desteklenmiyor'},405);
+ if(req.method==='OPTIONS')return new Response(null,{headers:cors});
+ if(req.method!=='POST')return reply({error:'Yöntem desteklenmiyor'},405);
  try{
-  const url=Deno.env.get('SUPABASE_URL')!, service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-  const db=createClient(url,service,{auth:{persistSession:false}});
-  const data=await req.json(); const action=String(data.action||'');
-  const bearer=req.headers.get('Authorization')||''; const jwt=bearer.replace(/^Bearer\s+/i,'');
-  if(!jwt) return reply({error:'Giriş gerekli.'},401);
-  const {data:auth,error:authError}=await db.auth.getUser(jwt);
-  if(authError||!auth.user) return reply({error:'Oturum geçersiz.'},401);
-  const {data:profile}=await db.from('profiles').select('role').eq('id',auth.user.id).maybeSingle();
-  if(profile?.role!=='admin') return reply({error:'Yönetici yetkisi gerekli.'},403);
+  const url=Deno.env.get('SUPABASE_URL')!,service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,anon=Deno.env.get('SUPABASE_ANON_KEY')!;
+  const db=createClient(url,service,{auth:{persistSession:false}}), data=await req.json(),action=String(data.action||'');
+  const jwt=(req.headers.get('Authorization')||'').replace(/^Bearer\s+/i,'');if(!jwt)return reply({error:'Giriş gerekli.'},401);
+  const {data:auth,error:authError}=await db.auth.getUser(jwt);if(authError||!auth.user)return reply({error:'Oturum geçersiz.'},401);
+  const actorId=auth.user.id;const {data:actor}=await db.from('profiles').select('id,username,role').eq('id',actorId).maybeSingle();if(!actor)return reply({error:'Hesap bulunamadı.'},403);
+  async function rename(id:string,username:string){
+   if(!valid(username))return 'Kullanıcı adı 3–30 karakter olmalı.';
+   const {data:p}=await db.from('profiles').select('username').eq('id',id).maybeSingle();if(!p)return 'Hesap bulunamadı.';
+   if(username===p.username)return null;
+   const {data:existing}=await db.from('profiles').select('id').eq('username',username).maybeSingle();if(existing)return 'Bu kullanıcı adı zaten kullanılıyor.';
+   const oldEmail=await emailFor(p.username),newEmail=await emailFor(username);
+   const {error:a}=await db.auth.admin.updateUserById(id,{email:newEmail,email_confirm:true});if(a)return 'Kullanıcı adı değiştirilemedi veya kullanılıyor.';
+   const {error:b}=await db.from('profiles').update({username}).eq('id',id);
+   if(b){const {error:restore}=await db.auth.admin.updateUserById(id,{email:oldEmail,email_confirm:true});return restore?'İşlem tamamlanamadı. Supabase yönetiminden destek alın.':'Kullanıcı adı değiştirilemedi.'}
+   return null;
+  }
+  if(action==='self-password'||action==='self-rename'){
+   const current=String(data.current_password||'');if(!current)return reply({error:'Mevcut şifreni gir.'},400);
+   const verifier=createClient(url,anon,{auth:{persistSession:false,autoRefreshToken:false}});const {error:verifyError}=await verifier.auth.signInWithPassword({email:await emailFor(actor.username),password:current});
+   if(verifyError)return reply({error:'Mevcut şifre yanlış.'},403);
+   if(action==='self-rename'){const problem=await rename(actorId,norm(String(data.username||'')));return problem?reply({error:problem},400):reply({success:true})}
+   const password=String(data.password||'');if(password.length<(actor.role==='admin'?10:8))return reply({error:actor.role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 8 karakter olmalı.'},400);
+   const {error}=await db.auth.admin.updateUserById(actorId,{password});return error?reply({error:'Şifre güncellenemedi.'},400):reply({success:true});
+  }
+  if(actor.role!=='admin')return reply({error:'Yönetici yetkisi gerekli.'},403);
   if(action==='create'){
-    const username=norm(String(data.username||'')),password=String(data.password||''),class_name=String(data.class_name||'').trim().slice(0,40);
-    if(!/^[\p{L}\p{M}\p{N}_. -]{3,30}$/u.test(username)) return reply({error:'Kullanıcı adı 3–30 harf veya rakam içermeli.'},400); if(password.length<8) return reply({error:'Şifre en az 8 karakter olmalı.'},400);
-    const {data:existing}=await db.from('profiles').select('id').eq('username',username).maybeSingle();if(existing)return reply({error:'Bu kullanıcı adı zaten kullanılıyor.'},400);
-    const {data:u,error}=await db.auth.admin.createUser({email:await emailFor(username),password,email_confirm:true});
-    if(error||!u.user) return reply({error:'Hesap oluşturulamadı. Kullanıcı adı kullanımda olabilir.'},400);
-    const {error:pe}=await db.from('profiles').insert({id:u.user.id,username,class_name,role:'student'});
-    if(pe){await db.auth.admin.deleteUser(u.user.id);return reply({error:'Profil oluşturulamadı.'},400)}
-    return reply({success:true});
+   const username=norm(String(data.username||'')),password=String(data.password||''),class_name=String(data.class_name||'').trim().slice(0,40),role=data.role==='admin'?'admin':'student';
+   if(!valid(username))return reply({error:'Kullanıcı adı 3–30 harf veya rakam içermeli.'},400);
+   if(password.length<(role==='admin'?10:8))return reply({error:role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 8 karakter olmalı.'},400);
+   const {data:existing}=await db.from('profiles').select('id').eq('username',username).maybeSingle();if(existing)return reply({error:'Bu kullanıcı adı zaten kullanılıyor.'},400);
+   const {data:u,error}=await db.auth.admin.createUser({email:await emailFor(username),password,email_confirm:true});if(error||!u.user)return reply({error:'Hesap oluşturulamadı. Kullanıcı adı kullanımda olabilir.'},400);
+   const {error:pe}=await db.from('profiles').insert({id:u.user.id,username,class_name,role});if(pe){await db.auth.admin.deleteUser(u.user.id);return reply({error:'Profil oluşturulamadı.'},400)}return reply({success:true});
   }
   if(action==='delete'){
-    const id=String(data.id||''); const {data:p}=await db.from('profiles').select('role').eq('id',id).maybeSingle();
-    if(p?.role!=='student') return reply({error:'Öğrenci bulunamadı.'},404);
-    const {error}=await db.auth.admin.deleteUser(id); if(error) return reply({error:'Hesap silinemedi.'},400);
-    return reply({success:true});
+   const id=String(data.id||'');const {data:p}=await db.from('profiles').select('role').eq('id',id).maybeSingle();if(p?.role!=='student')return reply({error:'Öğrenci bulunamadı.'},404);
+   const {error}=await db.auth.admin.deleteUser(id);return error?reply({error:'Hesap silinemedi.'},400):reply({success:true});
   }
   if(action==='reset'){
-    const password=String(data.password||''),id=String(data.id||''); if(password.length<8) return reply({error:'Şifre en az 8 karakter olmalı.'},400);
-    const {data:p}=await db.from('profiles').select('role').eq('id',id).maybeSingle();
-    if(p?.role!=='student') return reply({error:'Öğrenci bulunamadı.'},404);
-    const {error}=await db.auth.admin.updateUserById(id,{password});if(error) return reply({error:'Şifre güncellenemedi.'},400);return reply({success:true});
+   const id=String(data.id||''),password=String(data.password||'');const {data:p}=await db.from('profiles').select('role').eq('id',id).maybeSingle();if(!p)return reply({error:'Hesap bulunamadı.'},404);
+   if(password.length<(p.role==='admin'?10:8))return reply({error:p.role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 8 karakter olmalı.'},400);
+   const {error}=await db.auth.admin.updateUserById(id,{password});return error?reply({error:'Şifre güncellenemedi.'},400):reply({success:true});
   }
+  if(action==='rename'){const problem=await rename(String(data.id||''),norm(String(data.username||'')));return problem?reply({error:problem},400):reply({success:true})}
   return reply({error:'Geçersiz işlem'},400);
  }catch(_){return reply({error:'İşlem başarısız.'},500)}
 });
