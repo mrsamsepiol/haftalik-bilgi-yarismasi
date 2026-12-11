@@ -12,7 +12,7 @@ Deno.serve(async(req:Request)=>{
   const db=createClient(url,service,{auth:{persistSession:false}}), data=await req.json(),action=String(data.action||'');
   const jwt=(req.headers.get('Authorization')||'').replace(/^Bearer\s+/i,'');if(!jwt)return reply({error:'Giriş gerekli.'},401);
   const {data:auth,error:authError}=await db.auth.getUser(jwt);if(authError||!auth.user)return reply({error:'Oturum geçersiz.'},401);
-  const actorId=auth.user.id;const {data:actor}=await db.from('profiles').select('id,username,role').eq('id',actorId).maybeSingle();if(!actor)return reply({error:'Hesap bulunamadı.'},403);
+  const actorId=auth.user.id;const {data:actor}=await db.from('profiles').select('id,username,role,is_owner').eq('id',actorId).maybeSingle();if(!actor)return reply({error:'Hesap bulunamadı.'},403);
   async function rename(id:string,username:string){
    if(!valid(username))return 'Kullanıcı adı 3–30 karakter olmalı.';
    const {data:p}=await db.from('profiles').select('username').eq('id',id).maybeSingle();if(!p)return 'Hesap bulunamadı.';
@@ -32,9 +32,25 @@ Deno.serve(async(req:Request)=>{
    const password=String(data.password||'');if(password.length<(actor.role==='admin'?10:8))return reply({error:actor.role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 8 karakter olmalı.'},400);
    const {error}=await db.auth.admin.updateUserById(actorId,{password});return error?reply({error:'Şifre güncellenemedi.'},400):reply({success:true});
   }
-  if(actor.role!=='admin')return reply({error:'Yönetici yetkisi gerekli.'},403);
+  if(!actor.is_owner||actor.role!=='admin')return reply({error:'Bu işlem yalnızca ana yöneticiye açıktır.'},403);
+  if(action==='recovery-setup'){
+   const current=String(data.current_password||''),hash=String(data.token_hash||'');
+   if(!/^[a-f0-9]{64}$/.test(hash))return reply({error:'Geçersiz kurtarma isteği.'},400);
+   const verifier=createClient(url,anon,{auth:{persistSession:false,autoRefreshToken:false}});const {error:verifyError}=await verifier.auth.signInWithPassword({email:await emailFor(actor.username),password:current});
+   if(verifyError)return reply({error:'Mevcut şifre yanlış.'},403);
+   const {error}=await db.from('owner_recovery').upsert({owner_id:actorId,token_hash:hash,lease_id:null,lease_until:null,created_at:new Date().toISOString()},{onConflict:'owner_id'});
+   return error?reply({error:'Kurtarma bağlantısı oluşturulamadı.'},500):reply({success:true});
+  }
+  if(action==='class'){
+   const id=String(data.id||''),class_name=String(data.class_name||'').trim();
+   const {data:student}=await db.from('profiles').select('role').eq('id',id).maybeSingle();
+   const {data:category}=await db.from('class_categories').select('name').eq('name',class_name).maybeSingle();
+   if(student?.role!=='student'||!category)return reply({error:'Öğrenci ve sınıf seç.'},400);
+   const {error}=await db.from('profiles').update({class_name}).eq('id',id);return error?reply({error:'Sınıf değiştirilemedi.'},400):reply({success:true});
+  }
   if(action==='create'){
    const username=norm(String(data.username||'')),password=String(data.password||''),class_name=String(data.class_name||'').trim().slice(0,40),role=data.role==='admin'?'admin':'student';
+   if(role==='student'){const {data:category}=await db.from('class_categories').select('name').eq('name',class_name).maybeSingle();if(!category)return reply({error:'Öğrenci için bir sınıf seç.'},400)}
    if(!valid(username))return reply({error:'Kullanıcı adı 3–30 harf veya rakam içermeli.'},400);
    if(password.length<(role==='admin'?10:8))return reply({error:role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 8 karakter olmalı.'},400);
    const {data:existing}=await db.from('profiles').select('id').eq('username',username).maybeSingle();if(existing)return reply({error:'Bu kullanıcı adı zaten kullanılıyor.'},400);
