@@ -1,20 +1,15 @@
 # Bilgi Arenası
 
-Okullar için mobil uyumlu haftalık bilgi yarışması. Statik arayüz GitHub Pages, kullanıcı kimlik doğrulama ve veriler Supabase üzerindedir. Yönetici panelinden yarışma, soru, öğrenci, site adı ve sonuç görünürlüğü yönetilir.
+Okullar için canlı, eş zamanlı bilgi yarışması. Arayüz GitHub Pages üzerinde, kimlik doğrulama ve veri Supabase üzerindedir.
 
-## Kullanım
+## Yönetici kullanımı
 
-1. Siteye giriş yapın. Yönetici hesabıyla girerseniz yönetim paneli; öğrenci hesabıyla girerseniz öğrenci ekranı açılır.
-2. Öğrenciler bölümünden hesapları oluşturun; kullanıcı adı ve şifrelerini güvenli şekilde iletin.
-3. Yarışma yönetiminde yarışmayı, tarihleri ve soruları ekleyin; görünürlüğü açın.
-4. Sonuçları göstermek için hem yarışmanın sonuç seçeneğini hem de Görünüm bölümündeki genel skor iznini açın. Sonuçlar yarışma bitince görünür.
+1. Yönetici hesabıyla giriş yapın. Öğrenciler bölümünde öğrenci kullanıcı adı, sınıf ve şifresini girip hesap oluşturun. Türkçe harfler kullanılabilir; şifre en az 8 karakter olmalıdır.
+2. Yarışma yönetimi > Yeni yarışma: başlık ve başlangıç tarih-saatini seçip kaydedin. Saat cihazınızın yerel saatidir.
+3. Soru ekle: dört seçeneği, doğru yanıtı, soru süresini ve doğru cevabı gösterme süresini saniye olarak belirleyin. Sorular sıra numarasına göre açılır.
+4. Yarışmanın görünürlüğünü açın. Öğrenciler önceden katılıp başlangıcı bekleyebilir; her soru sunucu saatine göre aynı anda açılır. Soru süresi dolunca doğru cevap gösterilir, sonraki soruya otomatik geçilir. Sonunda lider tablosu otomatik açılır.
+5. Yarışma başladıktan sonra soruları veya saatleri değiştirmeyin; akış değişiklikten etkilenir. Soru başına bir yanıt alınır, en fazla 100 katılımcı lider tablosunda gösterilir.
 
-Başlangıç ve bitiş cihazın yerel saat diliminde girilir. Puanlama ve zaman kontrolü sunucu tarafındadır. Sayfalar GitHub Pages'te yayımlandıktan sonra K12 sayfası izin veriyorsa iframe ile eklenebilir. Kullanıcıların tarayıcılarında gömülü sayfanın yerel depolamayı kullanmasına izin verilmesi gerekebilir.
+`app.js` içindeki Supabase publishable anahtarı açık kullanım içindir. Gizli servis anahtarlarını asla depoya eklemeyin. `supabase/live-migration.sql` mevcut şemaya eklenen canlı yarışma altyapısını açıklar. Site adı ve karşılama metni Görünüm bölümünden değiştirilebilir.
 
-## Kod
-
-- `index.html`, `style.css`, `app.js`: arayüz. `app.js` içindeki Supabase publishable anahtarı herkese açık kullanım içindir; gizli servis anahtarını asla depoya eklemeyin.
-- `supabase/schema.sql`: ilk veri şeması örneğidir; mevcut kurulumda çalıştırmayın.
-- `supabase/manage-users.ts`: hesap yönetimi Edge Function kaynak kodu. Servis anahtarı sadece sunucu ortamından okunur.
-
-İsimler ve skorlar öğrencilere görünür hale getirilebilir; yayınlamadan önce okulun gizlilik ve veli onayı kurallarını değerlendirin. Gerçek e-posta kullanılmadığından öğrenci şifresini yönetici sıfırlar.
+Öğrenci kullanıcı adı, sınıfı ve puanı katılımcılara görünebilir. Okulun gizlilik ve veli izni kurallarını uygulayın. Öğrenci parolaları e-posta ile sıfırlanmaz; yönetici yeniler. Üretimde kullanmadan önce katılımcı sayınıza uygun yük ve tarayıcı/iframe testleri yapın.

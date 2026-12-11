@@ -1,6 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS','Content-Type':'application/json'};
 const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});
+const norm=(s:string)=>s.trim().toLocaleLowerCase('tr-TR');
+async function emailFor(username:string){if(/^[a-z0-9_.-]{3,30}$/.test(username))return `${username}@quiz.invalid`;const data=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(username));const hex=Array.from(new Uint8Array(data),b=>b.toString(16).padStart(2,'0')).join('');return `${hex}@quiz.invalid`;}
 Deno.serve(async(req:Request)=>{
  if(req.method==='OPTIONS') return new Response(null,{headers:cors});
  if(req.method!=='POST') return reply({error:'Yöntem desteklenmiyor'},405);
@@ -15,9 +17,10 @@ Deno.serve(async(req:Request)=>{
   const {data:profile}=await db.from('profiles').select('role').eq('id',auth.user.id).maybeSingle();
   if(profile?.role!=='admin') return reply({error:'Yönetici yetkisi gerekli.'},403);
   if(action==='create'){
-    const username=String(data.username||'').toLowerCase().trim(),password=String(data.password||''),class_name=String(data.class_name||'').trim().slice(0,40);
-    if(!/^[a-z0-9_.-]{3,30}$/.test(username)||password.length<8) return reply({error:'Kullanıcı adı veya şifre geçersiz.'},400);
-    const {data:u,error}=await db.auth.admin.createUser({email:`${username}@quiz.invalid`,password,email_confirm:true});
+    const username=norm(String(data.username||'')),password=String(data.password||''),class_name=String(data.class_name||'').trim().slice(0,40);
+    if(!/^[\p{L}\p{M}\p{N}_. -]{3,30}$/u.test(username)) return reply({error:'Kullanıcı adı 3–30 harf veya rakam içermeli.'},400); if(password.length<8) return reply({error:'Şifre en az 8 karakter olmalı.'},400);
+    const {data:existing}=await db.from('profiles').select('id').eq('username',username).maybeSingle();if(existing)return reply({error:'Bu kullanıcı adı zaten kullanılıyor.'},400);
+    const {data:u,error}=await db.auth.admin.createUser({email:await emailFor(username),password,email_confirm:true});
     if(error||!u.user) return reply({error:'Hesap oluşturulamadı. Kullanıcı adı kullanımda olabilir.'},400);
     const {error:pe}=await db.from('profiles').insert({id:u.user.id,username,class_name,role:'student'});
     if(pe){await db.auth.admin.deleteUser(u.user.id);return reply({error:'Profil oluşturulamadı.'},400)}
