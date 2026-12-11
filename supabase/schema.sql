@@ -39,3 +39,7 @@ return jsonb_build_object('submitted',true); exception when unique_violation the
 create function public.get_leaderboard(qid bigint) returns table(username text,class_name text,score int,total int,submitted_at timestamptz) language sql stable security definer set search_path=public as $$select p.username,p.class_name,s.score,s.total,s.created_at from submissions s join profiles p on p.id=s.user_id join quizzes q on q.id=s.quiz_id cross join settings st where s.quiz_id=qid and st.id=1 and st.leaderboard_visible and q.visible and q.results_visible and now()>=q.ends_at and exists(select 1 from profiles me where me.id=auth.uid()) order by s.score desc,s.created_at asc limit 100$$;
 revoke all on function public.get_quiz_questions(bigint),public.submit_quiz(bigint,jsonb),public.get_leaderboard(bigint) from public,anon;
 grant execute on function public.get_quiz_questions(bigint),public.submit_quiz(bigint,jsonb),public.get_leaderboard(bigint) to authenticated;
+-- Restrict early access to scores; students can only see participation until results are published.
+revoke select on public.submissions from authenticated;
+grant select (quiz_id,user_id) on public.submissions to authenticated;
+revoke execute on function public.is_admin() from anon;
