@@ -5,11 +5,9 @@ insert into public.settings(id) values (1);
 create table public.quizzes (id bigint generated always as identity primary key, title text not null, description text not null default '', starts_at timestamptz not null, ends_at timestamptz not null, visible boolean not null default false, results_visible boolean not null default false, check(ends_at > starts_at));
 create table public.questions (id bigint generated always as identity primary key, quiz_id bigint not null references public.quizzes(id) on delete cascade, sort_order int not null default 1, question_text text not null, options jsonb not null check(jsonb_typeof(options)='array' and jsonb_array_length(options)=4), correct_option int not null check(correct_option between 0 and 3));
 create table public.submissions (id bigint generated always as identity primary key, quiz_id bigint not null references public.quizzes(id) on delete cascade, user_id uuid not null references public.profiles(id) on delete cascade, score int not null, total int not null, created_at timestamptz not null default now(), unique(quiz_id,user_id));
-create table public.setup_guard (id int primary key default 1 check(id=1), token_hash text not null, used boolean not null default false);
-insert into public.setup_guard (id,token_hash) values (1,'SETUP_HASH');
 create function public.is_admin() returns boolean language sql stable security definer set search_path = public as $$select exists(select 1 from public.profiles where id=auth.uid() and role='admin')$$;
 revoke all on function public.is_admin() from public; grant execute on function public.is_admin() to authenticated;
-alter table public.profiles enable row level security; alter table public.settings enable row level security; alter table public.quizzes enable row level security; alter table public.questions enable row level security; alter table public.submissions enable row level security; alter table public.setup_guard enable row level security;
+alter table public.profiles enable row level security; alter table public.settings enable row level security; alter table public.quizzes enable row level security; alter table public.questions enable row level security; alter table public.submissions enable row level security;
 create policy profiles_read on public.profiles for select to authenticated using (id=auth.uid() or public.is_admin());
 create policy settings_read on public.settings for select to authenticated using (exists(select 1 from public.profiles where id=auth.uid()));
 create policy settings_admin on public.settings for update to authenticated using(public.is_admin()) with check(public.is_admin());
@@ -19,9 +17,6 @@ create policy quizzes_admin_update on public.quizzes for update to authenticated
 create policy quizzes_admin_delete on public.quizzes for delete to authenticated using(public.is_admin());
 create policy questions_admin on public.questions for all to authenticated using(public.is_admin()) with check(public.is_admin());
 create policy submissions_read on public.submissions for select to authenticated using(user_id=auth.uid() or public.is_admin());
-revoke all on public.setup_guard from anon,authenticated;
-create function public.claim_setup(token text) returns boolean language plpgsql security definer set search_path = public as $$declare ok boolean; begin update public.setup_guard set used=true where id=1 and not used and token_hash=encode(sha256(convert_to(token,'UTF8')),'hex') returning true into ok; return coalesce(ok,false); end$$;
-revoke all on function public.claim_setup(text) from public,anon,authenticated; grant execute on function public.claim_setup(text) to service_role;
 create function public.get_quiz_questions(qid bigint) returns table(id bigint,sort_order int,question_text text,options jsonb) language plpgsql security definer set search_path = public as $$begin
 if not exists(select 1 from profiles where profiles.id=auth.uid()) then raise exception 'Yetkiniz yok'; end if;
 if not exists(select 1 from quizzes where quizzes.id=qid and visible and now()>=starts_at and now()<ends_at) then raise exception 'Yarışma açık değil'; end if;

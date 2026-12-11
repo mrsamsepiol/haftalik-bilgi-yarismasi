@@ -8,17 +8,6 @@ Deno.serve(async(req:Request)=>{
   const url=Deno.env.get('SUPABASE_URL')!, service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const db=createClient(url,service,{auth:{persistSession:false}});
   const data=await req.json(); const action=String(data.action||'');
-  if(action==='bootstrap'){
-    const username=String(data.username||'').toLowerCase().trim(), password=String(data.password||''), token=String(data.token||'');
-    if(!/^[a-z0-9_.-]{3,30}$/.test(username)||password.length<10||token.length<20) return reply({error:'Bilgileri kontrol edin. Şifre en az 10 karakter olmalı.'},400);
-    const {data:claimed,error:claimError}=await db.rpc('claim_setup',{token});
-    if(claimError||!claimed) return reply({error:'Kurulum kodu geçersiz veya zaten kullanılmış.'},403);
-    const {data:u,error}=await db.auth.admin.createUser({email:`${username}@quiz.invalid`,password,email_confirm:true});
-    if(error||!u.user) return reply({error:'Yönetici oluşturulamadı. Destek alın.'},500);
-    const {error:pError}=await db.from('profiles').insert({id:u.user.id,username,role:'admin'});
-    if(pError){await db.auth.admin.deleteUser(u.user.id);return reply({error:'Yönetici profili oluşturulamadı.'},500)}
-    return reply({success:true});
-  }
   const bearer=req.headers.get('Authorization')||''; const jwt=bearer.replace(/^Bearer\s+/i,'');
   if(!jwt) return reply({error:'Giriş gerekli.'},401);
   const {data:auth,error:authError}=await db.auth.getUser(jwt);
