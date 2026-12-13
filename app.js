@@ -19,6 +19,25 @@ function generatePassword(role='student'){
  let password;do{password='';while(password.length<16){const bytes=crypto.getRandomValues(new Uint8Array(32));for(const b of bytes){if(b<limit)password+=alphabet[b%alphabet.length];if(password.length===16)break}}}while(!/[A-Z]/.test(password)||!/[a-z]/.test(password)||!/[0-9]/.test(password));
  return password;
 }
+// Correct a touch caret that remains at the end after tapping an earlier line.
+function fixBulkTouchCaret(field){
+ if(!field||(!document.caretPositionFromPoint&&!document.caretRangeFromPoint))return;
+ let tap=null,composing=false;
+ field.addEventListener('compositionstart',()=>{composing=true});field.addEventListener('compositionend',()=>{composing=false});
+ field.addEventListener('pointerdown',e=>{tap=e.pointerType==='touch'?{x:e.clientX,y:e.clientY,time:e.timeStamp}:null});
+ field.addEventListener('pointercancel',()=>{tap=null});
+ field.addEventListener('pointerup',e=>{if(!tap||Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>10||e.timeStamp-tap.time>500)tap=null});
+ field.addEventListener('click',e=>{
+  if(!tap||composing||!e.detail||field.selectionStart!==field.value.length||field.selectionEnd!==field.value.length){tap=null;return}
+  tap=null;const box=field.getBoundingClientRect();if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)return;
+  const css=getComputedStyle(field),mirror=document.createElement('div');
+  for(const key of ['boxSizing','borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','borderStyle','paddingTop','paddingRight','paddingBottom','paddingLeft','fontFamily','fontSize','fontWeight','fontStyle','fontStretch','fontVariant','lineHeight','letterSpacing','wordSpacing','textIndent','textAlign','textTransform','direction','tabSize','wordBreak'])mirror.style[key]=css[key];
+  Object.assign(mirror.style,{position:'fixed',left:box.left+'px',top:box.top+'px',width:box.width+'px',height:box.height+'px',margin:'0',whiteSpace:'pre-wrap',overflowWrap:'break-word',overflow:'hidden',opacity:'0',zIndex:'2147483647',pointerEvents:'auto'});
+  mirror.textContent=field.value;document.body.append(mirror);mirror.scrollTop=field.scrollTop;mirror.scrollLeft=field.scrollLeft;
+  const point=document.caretPositionFromPoint?.(e.clientX,e.clientY),range=point?null:document.caretRangeFromPoint?.(e.clientX,e.clientY),node=mirror.firstChild,pos=point?.offsetNode===node?point.offset:range?.startContainer===node?range.startOffset:null;mirror.remove();
+  if(Number.isInteger(pos)&&pos>=0&&pos<field.value.length&&field.value.slice(pos).includes('\n'))field.setSelectionRange(pos,pos);
+ });
+}
 function forgetGenerated(username){generatedCredentials=generatedCredentials.filter(x=>x.username!==username)}
 function rememberGenerated(username,password){forgetGenerated(username);generatedCredentials.push({username,password});renderGeneratedCredentials()}
 function renderGeneratedCredentials(){
@@ -79,6 +98,7 @@ async function renderUsers(){
  on('#up','input',()=>{if(document.querySelector('#up').value!==singleGenerated)singleGenerated=''});
  on('#userRole','change',e=>document.querySelector('#userClass').classList.toggle('hidden',e.target.value==='admin'));
  const bulkField=document.querySelector('#bulkUsers'),bulkClass=document.querySelector('#bulkUserClass'),bulkBox=document.querySelector('#bulkUserResult');
+ fixBulkTouchCaret(bulkField);
  const bulkShow=(message,isError=false)=>{bulkBox.textContent=message;bulkBox.classList.remove('hidden');bulkBox.classList.toggle('error',isError)};
  const splitStudent=(raw)=>{const colon=raw.indexOf(':'),semicolon=raw.indexOf(';'),pos=colon<0?semicolon:semicolon<0?colon:Math.min(colon,semicolon);return {name:normalize(pos<0?raw:raw.slice(0,pos)),password:pos<0?'':raw.slice(pos+1)}};
  const validateStudentNames=(rows)=>{if(!rows.length||rows.length>100)throw Error('Bir seferde 1–100 öğrenci gir.');const seen=new Set();rows.forEach((row,i)=>{if(!/^[\p{L}\p{M}\p{N}_. -]{3,30}$/u.test(row.name))throw Error(`${i+1}. satırdaki kullanıcı adı 3–30 karakter olmalı.`);if(seen.has(row.name))throw Error(`${i+1}. satırdaki kullanıcı adı listede tekrar ediyor.`);seen.add(row.name)})};
