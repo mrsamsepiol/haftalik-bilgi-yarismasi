@@ -32,7 +32,18 @@ Deno.serve(async(req:Request)=>{
    const password=String(data.password||'');if(password.length<(actor.role==='admin'?10:8))return reply({error:actor.role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 8 karakter olmalı.'},400);
    const {error}=await db.auth.admin.updateUserById(actorId,{password});return error?reply({error:'Şifre güncellenemedi.'},400):reply({success:true});
   }
-  if(!actor.is_owner||actor.role!=='admin')return reply({error:'Bu işlem yalnızca ana yöneticiye açıktır.'},403);
+  if(!actor.is_owner||actor.role!=='admin'){
+   if(actor.role!=='admin')return reply({error:'Bu işlem için yetkiniz yok.'},403);
+   const {data:permissions,error:permError}=await db.from('admin_permissions').select('can_create_students,can_edit_students,can_delete_students').eq('admin_id',actorId).maybeSingle();
+   if(permError||!permissions)return reply({error:'Bu işlem için yetkiniz yok.'},403);
+   if(action==='create'){
+    if(!permissions.can_create_students||data.role!=='student')return reply({error:'Yalnızca yetkili yöneticiler öğrenci ekleyebilir.'},403);
+   }else if(['rename','reset','class','delete'].includes(action)){
+    const allowed=action==='delete'?permissions.can_delete_students:permissions.can_edit_students;
+    const {data:target,error:targetError}=await db.from('profiles').select('role,is_owner').eq('id',String(data.id||'')).maybeSingle();
+    if(!allowed||targetError||target?.role!=='student'||target?.is_owner)return reply({error:'Bu öğrenci işlemi için yetkiniz yok.'},403);
+   }else return reply({error:'Bu işlem yalnızca ana yöneticiye açıktır.'},403);
+  }
   if(action==='recovery-setup'){
    const current=String(data.current_password||''),hash=String(data.token_hash||'');
    if(!/^[a-f0-9]{64}$/.test(hash))return reply({error:'Geçersiz kurtarma isteği.'},400);
@@ -58,7 +69,7 @@ Deno.serve(async(req:Request)=>{
    const {error:pe}=await db.from('profiles').insert({id:u.user.id,username,class_name,role});if(pe){await db.auth.admin.deleteUser(u.user.id);return reply({error:'Profil oluşturulamadı.'},400)}return reply({success:true});
   }
   if(action==='delete'){
-   const id=String(data.id||'');const {data:p}=await db.from('profiles').select('role').eq('id',id).maybeSingle();if(p?.role!=='student')return reply({error:'Öğrenci bulunamadı.'},404);
+   const id=String(data.id||'');const {data:p}=await db.from('profiles').select('role,is_owner').eq('id',id).maybeSingle();if(!p||p.is_owner||(p.role!=='student'&&!actor.is_owner))return reply({error:'Bu hesap silinemez.'},403);
    const {error}=await db.auth.admin.deleteUser(id);return error?reply({error:'Hesap silinemedi.'},400):reply({success:true});
   }
   if(action==='reset'){
