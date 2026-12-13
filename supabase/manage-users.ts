@@ -25,6 +25,7 @@ Deno.serve(async(req:Request)=>{
    return null;
   }
   if(action==='self-password'||action==='self-rename'){
+   if(action==='self-rename'&&actor.role==='student')return reply({error:'Öğrenciler kullanıcı adlarını değiştiremez.'},403);
    const current=String(data.current_password||'');if(!current)return reply({error:'Mevcut şifreni gir.'},400);
    const verifier=createClient(url,anon,{auth:{persistSession:false,autoRefreshToken:false}});const {error:verifyError}=await verifier.auth.signInWithPassword({email:await emailFor(actor.username),password:current});
    if(verifyError)return reply({error:'Mevcut şifre yanlış.'},403);
