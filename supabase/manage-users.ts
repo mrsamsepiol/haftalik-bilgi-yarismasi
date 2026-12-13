@@ -30,21 +30,22 @@ Deno.serve(async(req:Request)=>{
    const verifier=createClient(url,anon,{auth:{persistSession:false,autoRefreshToken:false}});const {error:verifyError}=await verifier.auth.signInWithPassword({email:await emailFor(actor.username),password:current});
    if(verifyError)return reply({error:'Mevcut şifre yanlış.'},403);
    if(action==='self-rename'){const problem=await rename(actorId,norm(String(data.username||'')));return problem?reply({error:problem},400):reply({success:true})}
-   const password=String(data.password||'');if(password.length<(actor.role==='admin'?10:8))return reply({error:actor.role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 8 karakter olmalı.'},400);
-   const {error}=await db.auth.admin.updateUserById(actorId,{password});return error?reply({error:'Şifre güncellenemedi.'},400):reply({success:true});
+   const password=String(data.password||'');if(password.length<(actor.role==='admin'?10:6))return reply({error:actor.role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 6 karakter olmalı.'},400);
+   const {error}=await db.auth.admin.updateUserById(actorId,{password});if(error)return reply({error:'Şifre güncellenemedi.'},400);if(actor.role==='student'){const {error:saveError}=await db.rpc('store_student_password',{target:actorId,secret_value:password});if(saveError)return reply({error:'Şifre değiştirildi ama yönetici görünümüne kaydedilemedi; yöneticiden tekrar sıfırlamasını iste.'},500)}return reply({success:true});
   }
   if(!actor.is_owner||actor.role!=='admin'){
    if(actor.role!=='admin')return reply({error:'Bu işlem için yetkiniz yok.'},403);
-   const {data:permissions,error:permError}=await db.from('admin_permissions').select('can_create_students,can_edit_students,can_delete_students').eq('admin_id',actorId).maybeSingle();
+   const {data:permissions,error:permError}=await db.from('admin_permissions').select('can_create_students,can_edit_students,can_delete_students,can_view_student_passwords').eq('admin_id',actorId).maybeSingle();
    if(permError||!permissions)return reply({error:'Bu işlem için yetkiniz yok.'},403);
    if(action==='create'){
     if(!permissions.can_create_students||data.role!=='student')return reply({error:'Yalnızca yetkili yöneticiler öğrenci ekleyebilir.'},403);
-   }else if(['rename','reset','class','delete'].includes(action)){
-    const allowed=action==='delete'?permissions.can_delete_students:permissions.can_edit_students;
+   }else if(['rename','reset','class','delete','view-password'].includes(action)){
+    const allowed=action==='delete'?permissions.can_delete_students:action==='view-password'?permissions.can_view_student_passwords:permissions.can_edit_students;
     const {data:target,error:targetError}=await db.from('profiles').select('role,is_owner').eq('id',String(data.id||'')).maybeSingle();
     if(!allowed||targetError||target?.role!=='student'||target?.is_owner)return reply({error:'Bu öğrenci işlemi için yetkiniz yok.'},403);
    }else return reply({error:'Bu işlem yalnızca ana yöneticiye açıktır.'},403);
   }
+  if(action==='view-password'){const id=String(data.id||'');const {data:target}=await db.from('profiles').select('role,is_owner').eq('id',id).maybeSingle();if(target?.role!=='student'||target?.is_owner)return reply({error:'Bu öğrenci görüntülenemez.'},403);const {data:password,error}=await db.rpc('read_student_password',{target:id});if(error)return reply({error:'Şifre görüntülenemedi.'},500);if(password===null)return reply({error:'Şifre kayıtlı değil veya dışarıdan değiştirilmiş; tekrar belirleyin.'},404);return reply({password});}
   if(action==='recovery-setup'){
    const current=String(data.current_password||''),hash=String(data.token_hash||'');
    if(!/^[a-f0-9]{64}$/.test(hash))return reply({error:'Geçersiz kurtarma isteği.'},400);
@@ -64,10 +65,10 @@ Deno.serve(async(req:Request)=>{
    const username=norm(String(data.username||'')),password=String(data.password||''),class_name=String(data.class_name||'').trim().slice(0,40),role=data.role==='admin'?'admin':'student';
    if(role==='student'){const {data:category}=await db.from('class_categories').select('name').eq('name',class_name).maybeSingle();if(!category)return reply({error:'Öğrenci için bir sınıf seç.'},400)}
    if(!valid(username))return reply({error:'Kullanıcı adı 3–30 harf veya rakam içermeli.'},400);
-   if(password.length<(role==='admin'?10:8))return reply({error:role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 8 karakter olmalı.'},400);
+   if(password.length<(role==='admin'?10:6))return reply({error:role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 6 karakter olmalı.'},400);
    const {data:existing}=await db.from('profiles').select('id').eq('username',username).maybeSingle();if(existing)return reply({error:'Bu kullanıcı adı zaten kullanılıyor.'},400);
    const {data:u,error}=await db.auth.admin.createUser({email:await emailFor(username),password,email_confirm:true});if(error||!u.user)return reply({error:'Hesap oluşturulamadı. Kullanıcı adı kullanımda olabilir.'},400);
-   const {error:pe}=await db.from('profiles').insert({id:u.user.id,username,class_name,role});if(pe){await db.auth.admin.deleteUser(u.user.id);return reply({error:'Profil oluşturulamadı.'},400)}return reply({success:true});
+   const {error:pe}=await db.from('profiles').insert({id:u.user.id,username,class_name,role});if(pe){await db.auth.admin.deleteUser(u.user.id);return reply({error:'Profil oluşturulamadı.'},400)}if(role==='student'){const {error:saveError}=await db.rpc('store_student_password',{target:u.user.id,secret_value:password});if(saveError){const {error:cleanup}=await db.auth.admin.deleteUser(u.user.id);return reply({error:cleanup?'Hesap oluşturuldu ancak şifre kaydedilemedi; hesabı silip yeniden oluşturun.':'Şifre kaydedilemedi, hesap oluşturulmadı.'},500)}}return reply({success:true});
   }
   if(action==='delete'){
    const id=String(data.id||'');const {data:p}=await db.from('profiles').select('role,is_owner').eq('id',id).maybeSingle();if(!p||p.is_owner||(p.role!=='student'&&!actor.is_owner))return reply({error:'Bu hesap silinemez.'},403);
@@ -75,8 +76,8 @@ Deno.serve(async(req:Request)=>{
   }
   if(action==='reset'){
    const id=String(data.id||''),password=String(data.password||'');const {data:p}=await db.from('profiles').select('role').eq('id',id).maybeSingle();if(!p)return reply({error:'Hesap bulunamadı.'},404);
-   if(password.length<(p.role==='admin'?10:8))return reply({error:p.role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 8 karakter olmalı.'},400);
-   const {error}=await db.auth.admin.updateUserById(id,{password});return error?reply({error:'Şifre güncellenemedi.'},400):reply({success:true});
+   if(password.length<(p.role==='admin'?10:6))return reply({error:p.role==='admin'?'Yönetici şifresi en az 10 karakter olmalı.':'Öğrenci şifresi en az 6 karakter olmalı.'},400);
+   const {error}=await db.auth.admin.updateUserById(id,{password});if(error)return reply({error:'Şifre güncellenemedi.'},400);if(p.role==='student'){const {error:saveError}=await db.rpc('store_student_password',{target:id,secret_value:password});if(saveError)return reply({error:'Şifre değiştirildi ama yönetici görünümüne kaydedilemedi; tekrar sıfırla.'},500)}return reply({success:true});
   }
   if(action==='rename'){const problem=await rename(String(data.id||''),norm(String(data.username||'')));return problem?reply({error:problem},400):reply({success:true})}
   return reply({error:'Geçersiz işlem'},400);
